@@ -2,6 +2,7 @@ name: Build Android APK
 
 # Put this file in your repo at: .github/workflows/build-android.yml
 # Upload tabpilot-android.zip (unextracted) to the repo, and this builds an installable APK from it.
+# Each build is also published as a GitHub Release, so TabPilot's "Check & fix" can offer the update.
 
 on:
   workflow_dispatch:          # manual: Actions tab -> Build Android APK -> Run workflow
@@ -9,6 +10,9 @@ on:
     paths:
       - '**.zip'
       - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: write             # lets the workflow publish the APK as a GitHub Release (for in-app update alerts)
 
 jobs:
   apk:
@@ -62,3 +66,16 @@ jobs:
           name: TabPilot-APK
           path: out/TabPilot.apk
           if-no-files-found: error
+
+      - name: Publish as GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -m1 versionName "$APP_DIR/app/build.gradle" | sed -E "s/.*['\"]([^'\"]+)['\"].*/\1/")
+          TAG="v$VERSION"
+          echo "Publishing $TAG"
+          # Rebuilding the same version replaces its release
+          gh release delete "$TAG" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create "$TAG" out/TabPilot.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "TabPilot $VERSION" --notes "Built from tabpilot-android.zip. Install TabPilot.apk over the old app; tabs and settings are kept." --latest
