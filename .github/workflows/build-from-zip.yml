@@ -1,0 +1,69 @@
+name: Build from zip
+
+# Put this file in your repo at: .github/workflows/build-from-zip.yml
+# Upload tabpilot.zip (unextracted) anywhere in the repo, and this builds installers from it.
+
+on:
+  workflow_dispatch:          # manual: Actions tab -> Build from zip -> Run workflow
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build-from-zip.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find and unzip source
+        shell: bash
+        run: |
+          # Prefer tabpilot*.zip in the repo root, otherwise the first .zip anywhere
+          ZIP=$(ls tabpilot*.zip 2>/dev/null | head -n1)
+          [ -n "$ZIP" ] || ZIP=$(find . -name '*.zip' -not -path './node_modules/*' -not -path './.git/*' | head -n1)
+          if [ -z "$ZIP" ]; then echo "::error::No .zip file found in the repo"; exit 1; fi
+          echo "Using $ZIP"
+
+          rm -rf _src && mkdir _src
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ZIP" -d _src
+          else
+            7z x "$ZIP" -o_src -y >/dev/null
+          fi
+
+          # The app folder is wherever the top-most package.json is
+          PKG=$(find _src -name package.json -not -path '*/node_modules/*' | awk '{ print length($0) "\t" $0 }' | sort -n | head -n1 | cut -f2-)
+          if [ -z "$PKG" ]; then echo "::error::No package.json inside $ZIP"; exit 1; fi
+          APP_DIR=$(dirname "$PKG")
+          echo "App folder: $APP_DIR"
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: npm install
+
+      - name: Build installer
+        working-directory: ${{ env.APP_DIR }}
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false   # unsigned build, no certificate needed
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TabPilot-${{ runner.os }}
+          path: |
+            ${{ env.APP_DIR }}/dist/*.exe
+            ${{ env.APP_DIR }}/dist/*.dmg
+            ${{ env.APP_DIR }}/dist/*.AppImage
+          if-no-files-found: error
