@@ -3,6 +3,7 @@ name: Build Android APK
 # Put this file in your repo at: .github/workflows/build-android.yml
 # Upload tabpilot-android.zip (unextracted) to the repo, and this builds an installable APK from it.
 # Each build is also published as a GitHub Release, so TabPilot's "Check & fix" can offer the update.
+# Needs 2 repository secrets: TP_KEYSTORE_B64 and TP_KEY_PASSWORD (the APK signing key).
 
 on:
   workflow_dispatch:          # manual: Actions tab -> Build Android APK -> Run workflow
@@ -49,8 +50,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare signing key (from repository secrets)
+        shell: bash
+        env:
+          TP_KEYSTORE_B64: ${{ secrets.TP_KEYSTORE_B64 }}
+          TP_KEY_PASSWORD: ${{ secrets.TP_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TP_KEYSTORE_B64" ] || [ -z "$TP_KEY_PASSWORD" ]; then
+            echo "::error::Missing secrets. Add TP_KEYSTORE_B64 and TP_KEY_PASSWORD in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "$TP_KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/tabpilot.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/tabpilot.keystore" -storepass "$TP_KEY_PASSWORD" >/dev/null \
+            || { echo "::error::The signing key secret or its password is wrong."; exit 1; }
+          echo "TP_KEYSTORE=$RUNNER_TEMP/tabpilot.keystore" >> "$GITHUB_ENV"
+
       - name: Build APK
         working-directory: ${{ env.APP_DIR }}
+        env:
+          TP_KEY_PASSWORD: ${{ secrets.TP_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
